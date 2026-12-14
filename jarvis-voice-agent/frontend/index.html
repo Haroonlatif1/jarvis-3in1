@@ -1,0 +1,2314 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>J.A.R.V.I.S — System Monitor</title>
+  <style>
+    /* ========== GLOBAL ========== */
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+
+    :root {
+      --bg: #080706;
+      --panel: rgba(20, 16, 13, 0.85);
+      --panel-line: rgba(232, 149, 74, 0.2);
+      --ink: #ede7de;
+      --ink-dim: #8a8175;
+      --amber: #e8954a;
+      --amber-bright: #ffb86c;
+      --amber-dim: #7a5636;
+      --amber-glow: rgba(232, 149, 74, 0.4);
+      --cyan: #4ae8d8;
+      --cyan-glow: rgba(74, 232, 216, 0.4);
+      --danger: #d9603b;
+      --red: #e8483a;
+    }
+
+    html, body {
+      height: 100%;
+      overflow: hidden;
+      background: var(--bg);
+      color: var(--ink);
+      font-family: "Segoe UI", -apple-system, "Helvetica Neue", Arial, sans-serif;
+      user-select: none;
+    }
+
+    /* ========== 3D CANVAS ========== */
+    #canvas-container {
+      position: fixed;
+      inset: 0;
+      z-index: 1;
+      cursor: grab;
+    }
+    #canvas-container:active { cursor: grabbing; }
+
+    /* ========== HUD GRID ========== */
+    .hud-grid {
+      position: fixed;
+      inset: 0;
+      background-image:
+        linear-gradient(rgba(232, 149, 74, 0.04) 1px, transparent 1px),
+        linear-gradient(90deg, rgba(232, 149, 74, 0.04) 1px, transparent 1px);
+      background-size: 50px 50px;
+      pointer-events: none;
+      z-index: 2;
+      mask-image: radial-gradient(circle at center, black 30%, transparent 80%);
+      -webkit-mask-image: radial-gradient(circle at center, black 30%, transparent 80%);
+    }
+
+    /* ========== CORNER BRACKETS ========== */
+    .hud-corners {
+      position: fixed;
+      inset: 0;
+      pointer-events: none;
+      z-index: 10;
+    }
+    .corner {
+      position: absolute;
+      width: 45px;
+      height: 45px;
+      border: 2px solid var(--amber);
+      opacity: 0.5;
+      box-shadow: 0 0 15px var(--amber-glow);
+    }
+    .corner.tl { top: 18px; left: 18px; border-right: none; border-bottom: none; }
+    .corner.tr { top: 18px; right: 18px; border-left: none; border-bottom: none; }
+    .corner.bl { bottom: 18px; left: 18px; border-right: none; border-top: none; }
+    .corner.br { bottom: 18px; right: 18px; border-left: none; border-top: none; }
+
+    /* ========== HUD LAYOUT (3-COLUMN) ========== */
+    .hud {
+      position: fixed;
+      inset: 0;
+      display: grid;
+      grid-template-columns: 1fr 1.2fr 1fr;
+      grid-template-rows: auto 1fr auto;
+      padding: 24px 30px;
+      pointer-events: none;
+      z-index: 10;
+      gap: 0 20px;
+    }
+
+    .hud-header {
+      grid-column: 2;
+      grid-row: 1;
+      text-align: center;
+      pointer-events: none;
+    }
+    .hud-header h1 {
+      font-size: 24px;
+      font-weight: 700;
+      letter-spacing: 0.35em;
+      text-transform: uppercase;
+      color: var(--ink);
+      text-shadow: 0 0 30px var(--amber-glow);
+    }
+    .hud-header h1 span {
+      color: var(--amber-bright);
+      text-shadow: 0 0 35px var(--amber-bright);
+    }
+    .hud-header .sub {
+      font-family: Consolas, "SF Mono", monospace;
+      font-size: 11px;
+      color: var(--ink-dim);
+      letter-spacing: 0.2em;
+      text-transform: uppercase;
+      margin-top: 6px;
+    }
+
+    .hud-left {
+      grid-column: 1;
+      grid-row: 1 / 4;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+      pointer-events: none;
+      justify-content: space-between;
+      padding: 10px 0;
+    }
+    .hud-right {
+      grid-column: 3;
+      grid-row: 1 / 4;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+      pointer-events: none;
+      justify-content: space-between;
+      padding: 10px 0;
+    }
+    .hud-center {
+      grid-column: 2;
+      grid-row: 1 / 4;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: flex-end;
+      pointer-events: none;
+      padding-bottom: 20px;
+      position: relative;
+    }
+
+    /* ========== PANEL MODULES ========== */
+    .module {
+      background: rgba(12, 10, 9, 0.72);
+      border: 1px solid var(--panel-line);
+      border-radius: 4px;
+      padding: 10px 12px;
+      backdrop-filter: blur(4px);
+      pointer-events: none;
+      position: relative;
+      overflow: hidden;
+    }
+    .module::before {
+      content: '';
+      position: absolute;
+      top: 0; left: 0; right: 0;
+      height: 1px;
+      background: linear-gradient(90deg, transparent, var(--amber), transparent);
+      opacity: 0.4;
+    }
+    .module-title {
+      font-family: Consolas, monospace;
+      font-size: 9px;
+      letter-spacing: 0.18em;
+      text-transform: uppercase;
+      color: var(--amber);
+      margin-bottom: 6px;
+      opacity: 0.9;
+    }
+    .module-desc {
+      font-family: Consolas, monospace;
+      font-size: 8px;
+      color: var(--ink-dim);
+      letter-spacing: 0.05em;
+      line-height: 1.5;
+      margin-top: 4px;
+      opacity: 0.7;
+    }
+
+    .time-main {
+      font-family: Consolas, monospace;
+      font-size: 34px;
+      font-weight: 700;
+      color: var(--red);
+      letter-spacing: 0.04em;
+      text-shadow: 0 0 25px rgba(232, 72, 58, 0.6);
+      line-height: 1.1;
+    }
+    .time-sub {
+      font-family: Consolas, monospace;
+      font-size: 15px;
+      color: var(--red);
+      opacity: 0.85;
+      letter-spacing: 0.06em;
+      margin-top: 2px;
+    }
+    .time-date {
+      font-family: Consolas, monospace;
+      font-size: 12px;
+      color: var(--ink-dim);
+      letter-spacing: 0.1em;
+      margin-top: 6px;
+      text-transform: uppercase;
+    }
+
+    .bar-track {
+      width: 100%;
+      height: 8px;
+      background: rgba(255,255,255,0.06);
+      border-radius: 4px;
+      overflow: hidden;
+      margin-top: 6px;
+      border: 1px solid rgba(232, 149, 74, 0.15);
+    }
+    .bar-fill {
+      height: 100%;
+      border-radius: 4px;
+      transition: width 0.8s ease;
+    }
+    .bar-fill.disk { background: linear-gradient(90deg, #e8954a, #e8483a); box-shadow: 0 0 12px rgba(232, 72, 58, 0.5); }
+    .bar-fill.ram { background: linear-gradient(90deg, #4ae8d8, #4a9ae8); box-shadow: 0 0 12px rgba(74, 232, 216, 0.5); }
+    .bar-fill.cpu { background: linear-gradient(90deg, #e8954a, #ffb86c); box-shadow: 0 0 12px rgba(232, 149, 74, 0.5); }
+
+    .stat-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      font-family: Consolas, monospace;
+      font-size: 11px;
+      color: var(--ink);
+      margin-top: 4px;
+    }
+    .stat-row .label { color: var(--ink-dim); font-size: 9px; letter-spacing: 0.1em; text-transform: uppercase; }
+    .stat-row .value { color: var(--amber-bright); font-weight: 600; }
+    .stat-row .value.cyan { color: var(--cyan); }
+
+    .gauge-row {
+      display: flex;
+      gap: 10px;
+      align-items: center;
+      margin-top: 6px;
+    }
+    .gauge-row .gauge-item { flex: 1; text-align: center; }
+    .gauge-row .gauge-val {
+      font-family: Consolas, monospace;
+      font-size: 16px;
+      font-weight: 700;
+      color: var(--amber-bright);
+      text-shadow: 0 0 12px var(--amber-glow);
+    }
+    .gauge-row .gauge-lbl {
+      font-family: Consolas, monospace;
+      font-size: 8px;
+      color: var(--ink-dim);
+      letter-spacing: 0.1em;
+      text-transform: uppercase;
+      margin-top: 2px;
+    }
+
+    .net-dots { display: flex; gap: 6px; align-items: center; margin-top: 6px; }
+    .net-dot {
+      width: 8px; height: 8px;
+      border-radius: 50%;
+      background: var(--amber-dim);
+      transition: background 0.3s;
+    }
+    .net-dot.active { background: var(--cyan); box-shadow: 0 0 10px var(--cyan); }
+    .net-label {
+      font-family: Consolas, monospace;
+      font-size: 9px;
+      color: var(--ink-dim);
+      letter-spacing: 0.08em;
+      margin-left: 4px;
+    }
+
+    .bottom-info {
+      grid-column: 1 / 4;
+      grid-row: 3;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 8px 4px 0;
+      border-top: 1px solid rgba(232, 149, 74, 0.12);
+      margin-top: 10px;
+      pointer-events: none;
+    }
+    .bottom-info .info-text {
+      font-family: Consolas, monospace;
+      font-size: 9px;
+      color: var(--ink-dim);
+      letter-spacing: 0.12em;
+      text-transform: uppercase;
+    }
+    .bottom-info .info-right { display: flex; gap: 20px; }
+
+    /* ========== CONTROLS ========== */
+    .controls {
+      position: fixed;
+      bottom: 28px;
+      left: 50%;
+      transform: translateX(-50%);
+      display: flex;
+      gap: 12px;
+      z-index: 20;
+      pointer-events: auto;
+    }
+    .btn {
+      background: rgba(20, 16, 13, 0.9);
+      border: 1px solid var(--amber-dim);
+      color: var(--amber);
+      font-size: 10px;
+      padding: 10px 20px;
+      border-radius: 4px;
+      cursor: pointer;
+      text-transform: uppercase;
+      letter-spacing: 0.15em;
+      font-family: Consolas, monospace;
+      transition: all 0.3s ease;
+      backdrop-filter: blur(6px);
+    }
+    .btn:hover {
+      color: var(--amber-bright);
+      border-color: var(--amber);
+      box-shadow: 0 0 22px var(--amber-glow);
+      background: rgba(232, 149, 74, 0.1);
+    }
+    .btn:disabled { opacity: 0.35; cursor: not-allowed; }
+    .btn.danger { border-color: rgba(217,96,59,0.5); color: #e08a6c; }
+    .btn.danger:hover { border-color: var(--danger); box-shadow: 0 0 22px rgba(217,96,59,0.35); }
+    .btn.active { color: var(--amber-bright); border-color: var(--amber); box-shadow: 0 0 22px var(--amber-glow); background: rgba(232, 149, 74, 0.12); }
+
+    /* ========== PERMISSION OVERLAY ========== */
+    #permOverlay {
+      position: fixed;
+      inset: 0;
+      background: rgba(8, 7, 6, 0.96);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-direction: column;
+      gap: 24px;
+      text-align: center;
+      padding: 20px;
+      z-index: 100;
+      backdrop-filter: blur(12px);
+      transition: opacity 0.8s ease;
+    }
+    #permOverlay.hidden { opacity: 0; pointer-events: none; }
+    #permOverlay h1 {
+      font-size: 38px;
+      letter-spacing: 0.4em;
+      text-shadow: 0 0 50px var(--amber-glow);
+      color: var(--ink);
+    }
+    #permOverlay h1 span { color: var(--amber-bright); text-shadow: 0 0 60px var(--amber-bright); }
+    #permOverlay p {
+      max-width: 480px;
+      color: var(--ink-dim);
+      font-size: 14px;
+      line-height: 1.7;
+    }
+    #enableBtn {
+      padding: 16px 40px;
+      font-size: 14px;
+      background: rgba(232, 149, 74, 0.12);
+      border: 1px solid var(--amber);
+      color: var(--amber-bright);
+      box-shadow: 0 0 40px var(--amber-glow);
+      animation: pulseBtn 2.5s infinite;
+      font-family: Consolas, monospace;
+      letter-spacing: 0.2em;
+      cursor: pointer;
+      border-radius: 4px;
+      text-transform: uppercase;
+    }
+    @keyframes pulseBtn {
+      0%, 100% { box-shadow: 0 0 20px var(--amber-glow); }
+      50% { box-shadow: 0 0 55px var(--amber); }
+    }
+    #enableBtn:hover { background: rgba(232, 149, 74, 0.25); transform: scale(1.04); }
+
+    /* ========== STATUS LINE ========== */
+    .status-line {
+      font-family: Consolas, monospace;
+      font-size: 12px;
+      color: var(--ink-dim);
+      letter-spacing: 0.12em;
+      text-transform: uppercase;
+      margin-top: 8px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+    }
+    .status-line::before {
+      content: '>';
+      color: var(--amber);
+      animation: blink 1s step-end infinite;
+    }
+    @keyframes blink { 50% { opacity: 0; } }
+    .status-line.listening { color: var(--cyan); text-shadow: 0 0 10px var(--cyan-glow); }
+    .status-line.speaking { color: var(--amber-bright); text-shadow: 0 0 10px var(--amber-glow); }
+    .status-line.awaiting { color: var(--amber-bright); text-shadow: 0 0 12px var(--amber-glow); }
+
+    /* ========== CAPTIONS ========== */
+    .captions {
+      position: absolute;
+      bottom: 90px;
+      left: 50%;
+      transform: translateX(-50%);
+      width: 90%;
+      max-width: 520px;
+      text-align: center;
+      pointer-events: none;
+    }
+    .caption-line {
+      font-size: 14px;
+      line-height: 1.6;
+      margin: 6px 0;
+      opacity: 0;
+      transform: translateY(10px);
+      transition: opacity 0.4s ease, transform 0.4s ease;
+    }
+    .caption-line.show { opacity: 1; transform: translateY(0); }
+    .caption-line.user { color: var(--cyan); font-size: 13px; font-family: Consolas, monospace; text-shadow: 0 0 8px var(--cyan-glow); }
+    .caption-line.jarvis { color: var(--ink); font-weight: 300; text-shadow: 0 0 15px rgba(255,255,255,0.15); }
+
+    /* ========== VISUALIZER ========== */
+    .visualizer {
+      display: flex;
+      align-items: flex-end;
+      gap: 4px;
+      height: 28px;
+      margin-bottom: 8px;
+      opacity: 0;
+      transition: opacity 0.3s ease;
+      justify-content: center;
+    }
+    .visualizer.active { opacity: 1; }
+    .bar {
+      width: 4px;
+      background: var(--amber);
+      border-radius: 2px;
+      animation: bounce 0.5s ease infinite alternate;
+      box-shadow: 0 0 10px var(--amber-glow);
+      height: 20%;
+    }
+    .bar:nth-child(1) { animation-duration: 0.4s; }
+    .bar:nth-child(2) { animation-duration: 0.6s; }
+    .bar:nth-child(3) { animation-duration: 0.3s; }
+    .bar:nth-child(4) { animation-duration: 0.5s; }
+    .bar:nth-child(5) { animation-duration: 0.7s; }
+    .bar:nth-child(6) { animation-duration: 0.4s; }
+    .bar:nth-child(7) { animation-duration: 0.6s; }
+    .bar:nth-child(8) { animation-duration: 0.5s; }
+    @keyframes bounce {
+      from { transform: scaleY(0.2); opacity: 0.4; }
+      to { transform: scaleY(1); opacity: 1; }
+    }
+    .listening .bar { background: var(--cyan); box-shadow: 0 0 10px var(--cyan-glow); }
+
+    /* ========== FATAL NOTE ========== */
+    #fatalNote {
+      position: fixed;
+      bottom: 100px;
+      left: 50%;
+      transform: translateX(-50%);
+      background: rgba(217, 96, 59, 0.9);
+      color: #fff;
+      font-family: Consolas, monospace;
+      font-size: 11px;
+      padding: 10px 20px;
+      border-radius: 4px;
+      z-index: 200;
+      display: none;
+      max-width: 80vw;
+      text-align: center;
+      pointer-events: none;
+    }
+
+    /* ========== SIDE PANEL ========== */
+    .panel-backdrop {
+      position: fixed; inset: 0;
+      background: rgba(8,7,6,0.62);
+      backdrop-filter: blur(3px);
+      opacity: 0; pointer-events: none;
+      transition: opacity .35s ease;
+      z-index: 40;
+    }
+    .panel-backdrop.open { opacity: 1; pointer-events: auto; }
+
+    .panel {
+      position: fixed; top: 0; right: 0; bottom: 0;
+      width: min(460px, 100vw);
+      display: flex; flex-direction: column;
+      background: linear-gradient(180deg, rgba(19,15,12,0.98), rgba(11,9,7,0.99));
+      border-left: 1px solid var(--panel-line);
+      box-shadow: -40px 0 90px rgba(0,0,0,0.75);
+      transform: translateX(102%);
+      transition: transform .45s cubic-bezier(.16,1,.3,1);
+      z-index: 50;
+    }
+    .panel.open { transform: translateX(0); }
+    .panel-head {
+      display: flex; align-items: center; justify-content: space-between;
+      padding: 14px 14px 0 10px;
+      border-bottom: 1px solid var(--panel-line);
+      flex: 0 0 auto;
+    }
+    .tabs { display: flex; gap: 2px; }
+    .tab {
+      background: none; border: none; cursor: pointer;
+      color: var(--ink-dim);
+      font-family: inherit;
+      font-size: 11px; letter-spacing: 0.18em; text-transform: uppercase;
+      padding: 12px 14px 13px;
+      display: flex; align-items: center; gap: 7px;
+      transition: color .25s ease;
+      position: relative;
+    }
+    .tab:hover { color: var(--ink); }
+    .tab.active { color: var(--amber-bright); }
+    .tab.active::after {
+      content: '';
+      position: absolute; left: 10px; right: 10px; bottom: -1px; height: 1px;
+      background: var(--amber);
+      box-shadow: 0 0 12px var(--amber);
+    }
+    .icon-btn {
+      background: none; border: 1px solid transparent;
+      color: var(--ink-dim); cursor: pointer;
+      width: 30px; height: 30px; border-radius: 4px;
+      font-size: 13px; line-height: 1;
+      display: flex; align-items: center; justify-content: center;
+      transition: all .25s ease;
+    }
+    .icon-btn:hover { color: var(--amber-bright); border-color: var(--panel-line); background: rgba(232,149,74,0.06); }
+
+    .pane { flex: 1; min-height: 0; display: none; flex-direction: column; }
+    .pane.active { display: flex; }
+    .pane-tools {
+      flex: 0 0 auto;
+      padding: 14px 16px 10px;
+      display: flex; flex-direction: column; gap: 10px;
+      border-bottom: 1px solid rgba(232,149,74,0.08);
+    }
+    .pane-note {
+      font-family: Consolas, monospace;
+      font-size: 10px; letter-spacing: 0.08em;
+      color: var(--ink-dim);
+      line-height: 1.5;
+    }
+    .msg-list {
+      flex: 1; min-height: 0;
+      overflow-y: auto;
+      padding: 12px 16px 24px;
+      display: flex; flex-direction: column; gap: 4px;
+      scroll-behavior: smooth;
+    }
+    .msg-list::-webkit-scrollbar { width: 5px; }
+    .msg-list::-webkit-scrollbar-thumb { background: var(--amber-dim); border-radius: 3px; }
+
+    .history-day {
+      font-family: Consolas, monospace;
+      font-size: 9px; letter-spacing: 0.2em; text-transform: uppercase;
+      color: var(--amber-dim);
+      margin: 14px 0 6px;
+      padding-bottom: 4px;
+      border-bottom: 1px solid rgba(232,149,74,0.1);
+    }
+    .history-day:first-child { margin-top: 2px; }
+
+    .history-msg {
+      border-left: 2px solid var(--panel-line);
+      padding: 6px 8px 6px 12px;
+      border-radius: 0 4px 4px 0;
+      font-size: 13px;
+      line-height: 1.5;
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+    .history-msg.user { border-left-color: rgba(74,232,216,0.4); color: #cfe9e6; }
+    .history-msg.assistant { border-left-color: rgba(232,149,74,0.4); color: var(--ink); }
+    .history-msg .who {
+      font-family: Consolas, monospace;
+      font-size: 9px; letter-spacing: 0.16em; text-transform: uppercase;
+      display: block;
+      margin-bottom: 3px;
+    }
+    .history-msg.user .who { color: var(--cyan); }
+    .history-msg.assistant .who { color: var(--amber); }
+
+    .history-empty {
+      text-align: center;
+      padding: 40px 20px;
+      color: var(--ink-dim);
+      font-family: Consolas, monospace;
+      font-size: 12px;
+      letter-spacing: 0.05em;
+    }
+
+    .pane-foot {
+      flex: 0 0 auto;
+      display: flex; align-items: center; justify-content: space-between;
+      gap: 10px;
+      padding: 11px 16px;
+      border-top: 1px solid rgba(232,149,74,0.1);
+      background: rgba(0,0,0,0.25);
+      font-family: Consolas, monospace;
+      font-size: 9px; letter-spacing: 0.12em; text-transform: uppercase;
+      color: var(--ink-dim);
+    }
+
+    .search-wrap { position: relative; display: flex; align-items: center; }
+    .search-wrap input {
+      width: 100%;
+      background: rgba(0,0,0,0.4);
+      border: 1px solid var(--panel-line);
+      border-radius: 4px;
+      padding: 10px 32px 10px 32px;
+      color: var(--ink);
+      font-family: Consolas, monospace;
+      font-size: 12px;
+      outline: none;
+      transition: border-color .25s ease, box-shadow .25s ease;
+      -webkit-appearance: none;
+    }
+    .search-wrap input:focus {
+      border-color: var(--amber);
+      box-shadow: 0 0 20px rgba(232,149,74,0.16);
+    }
+    .search-wrap .s-icon {
+      position: absolute; left: 11px;
+      color: var(--amber-dim); font-size: 13px;
+      pointer-events: none;
+    }
+
+    /* ========== ACTION CONFIRMATION MODAL ========== */
+    .action-overlay {
+      position: fixed;
+      inset: 0;
+      background: rgba(8, 7, 6, 0.82);
+      backdrop-filter: blur(8px);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      z-index: 150;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.35s ease;
+      padding: 20px;
+    }
+    .action-overlay.open { opacity: 1; pointer-events: auto; }
+
+    .action-card {
+      width: min(540px, 94vw);
+      background: linear-gradient(180deg, rgba(22,17,13,0.98), rgba(11,9,7,0.99));
+      border: 1px solid var(--amber);
+      border-radius: 6px;
+      padding: 24px 26px 22px;
+      box-shadow: 0 0 60px var(--amber-glow), inset 0 0 40px rgba(232,149,74,0.06);
+      transform: translateY(10px) scale(0.98);
+      transition: transform 0.35s cubic-bezier(.16,1,.3,1);
+    }
+    .action-overlay.open .action-card { transform: translateY(0) scale(1); }
+
+    .action-head {
+      font-family: Consolas, monospace;
+      font-size: 11px;
+      letter-spacing: 0.24em;
+      color: var(--amber-bright);
+      text-transform: uppercase;
+      margin-bottom: 14px;
+      text-shadow: 0 0 12px var(--amber-glow);
+      display: flex; align-items: center; gap: 8px;
+    }
+    .action-head::before {
+      content: '⚠';
+      color: var(--amber-bright);
+      font-size: 14px;
+      text-shadow: 0 0 14px var(--amber-bright);
+    }
+    .action-body {
+      font-size: 15px;
+      line-height: 1.6;
+      color: var(--ink);
+      margin-bottom: 12px;
+    }
+    .action-target {
+      font-family: Consolas, monospace;
+      font-size: 11px;
+      color: var(--cyan);
+      background: rgba(0,0,0,0.45);
+      border-left: 2px solid var(--cyan);
+      padding: 8px 12px;
+      word-break: break-all;
+      margin-bottom: 20px;
+      letter-spacing: 0.04em;
+      border-radius: 0 3px 3px 0;
+    }
+    .action-buttons {
+      display: flex;
+      gap: 10px;
+      justify-content: flex-end;
+    }
+    .action-buttons .btn { padding: 10px 22px; }
+    .action-approve {
+      border-color: var(--amber);
+      color: var(--amber-bright);
+      box-shadow: 0 0 22px var(--amber-glow);
+    }
+    .action-approve:hover {
+      background: rgba(232,149,74,0.18);
+      box-shadow: 0 0 35px var(--amber);
+    }
+    .action-cancel {
+      border-color: rgba(120,120,120,0.4);
+      color: var(--ink-dim);
+    }
+
+    /* ========== VISION PANEL ========== */
+    .vision-panel {
+      position: fixed;
+      right: 30px;
+      bottom: 90px;
+      width: 320px;
+      background: rgba(12, 10, 9, 0.92);
+      border: 1px solid var(--panel-line);
+      border-radius: 6px;
+      backdrop-filter: blur(8px);
+      box-shadow: 0 0 40px rgba(0,0,0,0.7);
+      z-index: 25;
+      overflow: hidden;
+      transform: translateY(20px);
+      opacity: 0;
+      pointer-events: none;
+      transition: transform .35s cubic-bezier(.16,1,.3,1), opacity .35s ease;
+    }
+    .vision-panel.open { transform: translateY(0); opacity: 1; pointer-events: auto; }
+
+    .vision-head {
+      display: flex; align-items: center; justify-content: space-between;
+      padding: 8px 10px;
+      border-bottom: 1px solid var(--panel-line);
+      font-family: Consolas, monospace;
+      font-size: 10px;
+      letter-spacing: 0.2em;
+      text-transform: uppercase;
+      color: var(--amber);
+    }
+
+    .vision-video-wrap {
+      position: relative;
+      width: 100%;
+      aspect-ratio: 4 / 3;
+      background: #000;
+      overflow: hidden;
+    }
+    .vision-video-wrap video {
+      width: 100%; height: 100%; object-fit: cover;
+      filter: contrast(1.05) saturate(0.9);
+    }
+    .vision-scanline {
+      position: absolute; left: 0; right: 0; height: 2px;
+      top: 0;
+      background: linear-gradient(90deg, transparent, var(--amber-bright), transparent);
+      opacity: 0.55;
+      animation: scan 3s linear infinite;
+      pointer-events: none;
+    }
+    @keyframes scan {
+      0% { top: 0; }
+      100% { top: 100%; }
+    }
+
+    .vision-actions {
+      display: flex; gap: 6px;
+      padding: 10px;
+      border-top: 1px solid rgba(232,149,74,0.08);
+    }
+    .vision-actions .btn { flex: 1; padding: 8px 6px; font-size: 9px; letter-spacing: 0.1em; }
+
+    .vision-status {
+      font-family: Consolas, monospace;
+      font-size: 10px;
+      color: var(--ink-dim);
+      padding: 0 12px 10px;
+      letter-spacing: 0.06em;
+      min-height: 14px;
+      line-height: 1.4;
+    }
+
+    /* ========== RESPONSIVE ========== */
+    @media (max-width: 900px) {
+      .hud {
+        grid-template-columns: 1fr;
+        grid-template-rows: auto auto auto auto;
+        padding: 16px;
+        gap: 12px;
+        overflow-y: auto;
+        pointer-events: auto;
+      }
+      .hud-left, .hud-right {
+        grid-column: 1;
+        flex-direction: row;
+        flex-wrap: wrap;
+        gap: 10px;
+      }
+      .hud-left .module, .hud-right .module {
+        flex: 1 1 45%;
+        min-width: 140px;
+      }
+      .hud-header { grid-column: 1; grid-row: 1; }
+      .hud-center { grid-column: 1; grid-row: 2; min-height: 200px; }
+      .bottom-info { grid-column: 1; flex-direction: column; gap: 6px; text-align: center; }
+      .time-main { font-size: 26px; }
+      .corner { width: 28px; height: 28px; }
+      .controls { bottom: 16px; }
+      .vision-panel { right: 12px; left: 12px; bottom: 78px; width: auto; }
+    }
+  </style>
+</head>
+<body>
+
+  <!-- ===== 3D CANVAS ===== -->
+  <div id="canvas-container"></div>
+
+  <!-- ===== HUD GRID & CORNERS ===== -->
+  <div class="hud-grid"></div>
+  <div class="hud-corners">
+    <div class="corner tl"></div>
+    <div class="corner tr"></div>
+    <div class="corner bl"></div>
+    <div class="corner br"></div>
+  </div>
+
+  <!-- ===== FATAL NOTE ===== -->
+  <div id="fatalNote"></div>
+
+  <!-- ===== PERMISSION OVERLAY ===== -->
+  <div id="permOverlay">
+    <h1>J . A . R . V . I . S</h1>
+    <p>Continuous listening protocol engaged. Say "Hey Rayyan" any time to wake the system, or interrupt it mid-sentence just by talking. Say "search" or "google" followed by anything to have JARVIS browse the web for you. Click below to authorize microphone access. System diagnostics will display live.</p>
+    <button id="enableBtn">Initialize System</button>
+  </div>
+
+  <!-- ===== HUD LAYOUT ===== -->
+  <div class="hud">
+    <div class="hud-left">
+      <div class="module">
+        <div class="module-title">◈ System Chronometer</div>
+        <div class="time-main" id="sysTime">--:--:--</div>
+        <div class="time-sub" id="sysTimeSub">--:--</div>
+        <div class="time-date" id="sysDate">--- --, ----</div>
+        <div class="module-desc">Local system time · UTC offset auto-detected</div>
+      </div>
+
+      <div class="module">
+        <div class="module-title">◈ CPU Load</div>
+        <div class="stat-row">
+          <span class="label">Usage</span>
+          <span class="value" id="cpuUsage">--%</span>
+        </div>
+        <div class="bar-track"><div class="bar-fill cpu" id="cpuBar" style="width:0%"></div></div>
+        <div class="stat-row" style="margin-top:6px;">
+          <span class="label">Cores</span>
+          <span class="value cyan" id="cpuCores">--</span>
+        </div>
+        <div class="module-desc">Live CPU load read from your computer</div>
+      </div>
+
+      <div class="module">
+        <div class="module-title">◈ Disk Storage</div>
+        <div class="stat-row">
+          <span class="label">Used</span>
+          <span class="value" id="diskUsed">-- GB</span>
+        </div>
+        <div class="bar-track"><div class="bar-fill disk" id="diskBar" style="width:0%"></div></div>
+        <div class="stat-row" style="margin-top:6px;">
+          <span class="label">Free</span>
+          <span class="value" id="diskFree">-- GB</span>
+        </div>
+        <div class="module-desc">Real usage of the drive JARVIS runs on</div>
+      </div>
+    </div>
+
+    <div class="hud-center">
+      <header class="hud-header">
+        <h1>J . A . R . V . <span>I</span> . S</h1>
+        <div class="status-line" id="statusLine">Standby — say &quot;Hey Rayyan&quot; or tap to speak</div>
+      </header>
+
+      <div class="captions" id="captions"></div>
+
+      <div class="visualizer" id="visualizer">
+        <div class="bar"></div><div class="bar"></div><div class="bar"></div><div class="bar"></div>
+        <div class="bar"></div><div class="bar"></div><div class="bar"></div><div class="bar"></div>
+      </div>
+    </div>
+
+    <div class="hud-right">
+      <div class="module">
+        <div class="module-title">◈ Memory (RAM)</div>
+        <div class="stat-row">
+          <span class="label">Used</span>
+          <span class="value cyan" id="ramUsed">-- GB</span>
+        </div>
+        <div class="bar-track"><div class="bar-fill ram" id="ramBar" style="width:0%"></div></div>
+        <div class="stat-row" style="margin-top:6px;">
+          <span class="label">Total</span>
+          <span class="value cyan" id="ramTotal">-- GB</span>
+        </div>
+        <div class="module-desc">Real system memory in use</div>
+      </div>
+
+      <div class="module">
+        <div class="module-title">◈ Render Performance</div>
+        <div class="gauge-row">
+          <div class="gauge-item">
+            <div class="gauge-val" id="fpsVal">--</div>
+            <div class="gauge-lbl">FPS</div>
+          </div>
+          <div class="gauge-item">
+            <div class="gauge-val" id="frameVal">--</div>
+            <div class="gauge-lbl">ms/frame</div>
+          </div>
+          <div class="gauge-item">
+            <div class="gauge-val" id="gpuVal">--</div>
+            <div class="gauge-lbl">GPU</div>
+          </div>
+        </div>
+        <div class="module-desc">Measured from the live render loop</div>
+      </div>
+
+      <div class="module">
+        <div class="module-title">◈ Network Status</div>
+        <div class="stat-row">
+          <span class="label">↓ Download</span>
+          <span class="value" id="netType">--</span>
+        </div>
+        <div class="stat-row" style="margin-top:4px;">
+          <span class="label">↑ Upload</span>
+          <span class="value" id="netLatency">-- KB/s</span>
+        </div>
+        <div class="net-dots">
+          <div class="net-dot active" id="dot1"></div>
+          <div class="net-dot active" id="dot2"></div>
+          <div class="net-dot active" id="dot3"></div>
+          <div class="net-dot" id="dot4"></div>
+          <span class="net-label" id="netLabel">ONLINE</span>
+        </div>
+        <div class="module-desc">Live throughput · all network adapters</div>
+      </div>
+
+      <div class="module">
+        <div class="module-title">◈ Session Uptime</div>
+        <div class="gauge-row">
+          <div class="gauge-item">
+            <div class="gauge-val" id="uptimeVal">0:00</div>
+            <div class="gauge-lbl">Elapsed</div>
+          </div>
+          <div class="gauge-item">
+            <div class="gauge-val" id="bootVal">--</div>
+            <div class="gauge-lbl">System up</div>
+          </div>
+        </div>
+        <div class="module-desc">Session elapsed · real system uptime</div>
+      </div>
+    </div>
+
+    <div class="bottom-info">
+      <span class="info-text">◈ J.A.R.V.I.S. — Just A Rather Very Intelligent System</span>
+      <div class="info-right">
+        <span class="info-text" id="bottomStatus">All systems nominal</span>
+        <span class="info-text" id="bottomDate">---</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- ===== VISION PANEL ===== -->
+  <div class="vision-panel" id="visionPanel" aria-hidden="true">
+    <div class="vision-head">
+      <span>◈ Optical Sensor</span>
+      <button class="icon-btn" id="visionCloseBtn" title="Close">✕</button>
+    </div>
+    <div class="vision-video-wrap">
+      <video id="visionVideo" autoplay playsinline muted></video>
+      <div class="vision-scanline"></div>
+    </div>
+    <div class="vision-actions">
+      <button class="btn" id="visionDescribeBtn" title="What am I looking at?">Describe</button>
+      <button class="btn" id="visionReadBtn"     title="Read the text out loud">Read</button>
+      <button class="btn" id="visionFolderBtn"   title="Read a name and make a folder with it">→ Folder</button>
+    </div>
+    <div class="vision-status" id="visionStatus">Sensor idle.</div>
+  </div>
+
+  <!-- ===== ACTION CONFIRMATION MODAL ===== -->
+  <div class="action-overlay" id="actionOverlay">
+    <div class="action-card">
+      <div class="action-head">SYSTEM ACTION REQUEST</div>
+      <div class="action-body" id="actionDesc">—</div>
+      <div class="action-target" id="actionTarget">—</div>
+      <div class="action-buttons">
+        <button class="btn action-cancel" id="actionCancelBtn">Cancel</button>
+        <button class="btn action-approve" id="actionApproveBtn">Approve</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ===== CONTROLS ===== -->
+  <div class="controls">
+    <button class="btn" id="logToggleBtn">Transcript</button>
+    <button class="btn" id="historyToggleBtn">History</button>
+    <button class="btn" id="visionToggleBtn">Vision</button>
+    <button class="btn danger" id="resetBtn">Reset</button>
+  </div>
+
+  <!-- ===== SIDE PANEL ===== -->
+  <div class="panel-backdrop" id="panelBackdrop"></div>
+  <aside class="panel" id="sidePanel" aria-hidden="true">
+    <div class="panel-head">
+      <div class="tabs" role="tablist">
+        <button class="tab active" data-tab="session" role="tab">Session</button>
+        <button class="tab" data-tab="history" role="tab">History</button>
+      </div>
+      <button class="icon-btn" id="closePanelBtn" title="Close" aria-label="Close panel">✕</button>
+    </div>
+    <section class="pane active" data-pane="session">
+      <div class="pane-tools">
+        <div class="pane-note">Live transcript for this session. Cleared on reload.</div>
+      </div>
+      <div class="msg-list" id="logPanel"></div>
+      <div class="pane-foot">
+        <span id="sessionFoot">0 exchanges</span>
+      </div>
+    </section>
+    <section class="pane" data-pane="history">
+      <div class="pane-tools">
+        <div class="search-wrap">
+          <span class="s-icon">⌕</span>
+          <input type="search" id="historySearch" placeholder="Search the last 7 days…" autocomplete="off" spellcheck="false" />
+        </div>
+        <div class="pane-note" id="retentionNote">Messages auto-delete after 7 days.</div>
+      </div>
+      <div class="msg-list" id="historyResults"></div>
+      <div class="pane-foot">
+        <span id="historyFoot">—</span>
+      </div>
+    </section>
+  </aside>
+
+  <!-- ===== THREE.JS IMPORTS ===== -->
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "./vendor/three/build/three.module.js",
+        "three/addons/": "./vendor/three/examples/jsm/"
+      }
+    }
+  </script>
+
+  <!-- ===== APP SCRIPT ===== -->
+  <script type="module">
+    /* ============================================================
+       J.A.R.V.I.S — SYSTEM MONITOR + VOICE AGENT + VISION
+       ============================================================ */
+
+    const BACKEND = "http://127.0.0.1:8000";
+
+    // ---------- DOM ----------
+    const statusLine   = document.getElementById('statusLine');
+    const captions     = document.getElementById('captions');
+    const visualizer   = document.getElementById('visualizer');
+    const bars         = [...visualizer.querySelectorAll('.bar')];
+    const logPanel     = document.getElementById('logPanel');
+    const logToggleBtn = document.getElementById('logToggleBtn');
+    const resetBtn     = document.getElementById('resetBtn');
+    const permOverlay  = document.getElementById('permOverlay');
+    const enableBtn    = document.getElementById('enableBtn');
+    const permText     = permOverlay.querySelector('p');
+    const container    = document.getElementById('canvas-container');
+    const fatalNote    = document.getElementById('fatalNote');
+    const sidePanel    = document.getElementById('sidePanel');
+    const panelBackdrop= document.getElementById('panelBackdrop');
+    const closePanelBtn= document.getElementById('closePanelBtn');
+
+    const historyToggleBtn = document.getElementById('historyToggleBtn');
+    const historySearch    = document.getElementById('historySearch');
+    const historyResults   = document.getElementById('historyResults');
+
+    const actionOverlay    = document.getElementById('actionOverlay');
+    const actionDesc       = document.getElementById('actionDesc');
+    const actionTarget     = document.getElementById('actionTarget');
+    const actionApproveBtn = document.getElementById('actionApproveBtn');
+    const actionCancelBtn  = document.getElementById('actionCancelBtn');
+    let pendingAction      = null;
+
+    // ---------- Vision elements ----------
+    const visionToggleBtn   = document.getElementById('visionToggleBtn');
+    const visionPanel       = document.getElementById('visionPanel');
+    const visionVideo       = document.getElementById('visionVideo');
+    const visionStatus      = document.getElementById('visionStatus');
+    const visionCloseBtn    = document.getElementById('visionCloseBtn');
+    const visionDescribeBtn = document.getElementById('visionDescribeBtn');
+    const visionReadBtn     = document.getElementById('visionReadBtn');
+    const visionFolderBtn   = document.getElementById('visionFolderBtn');
+    let visionStream = null;
+    let visionBusy = false;
+
+    // ---------- System elements ----------
+    const sysTime     = document.getElementById('sysTime');
+    const sysTimeSub  = document.getElementById('sysTimeSub');
+    const sysDate     = document.getElementById('sysDate');
+    const cpuUsage    = document.getElementById('cpuUsage');
+    const cpuBar      = document.getElementById('cpuBar');
+    const cpuCores    = document.getElementById('cpuCores');
+    const diskUsed    = document.getElementById('diskUsed');
+    const diskFree    = document.getElementById('diskFree');
+    const diskBar     = document.getElementById('diskBar');
+    const ramUsed     = document.getElementById('ramUsed');
+    const ramTotal    = document.getElementById('ramTotal');
+    const ramBar      = document.getElementById('ramBar');
+    const fpsVal      = document.getElementById('fpsVal');
+    const frameVal    = document.getElementById('frameVal');
+    const gpuVal      = document.getElementById('gpuVal');
+    const netType     = document.getElementById('netType');
+    const netLatency  = document.getElementById('netLatency');
+    const netLabel    = document.getElementById('netLabel');
+    const uptimeVal   = document.getElementById('uptimeVal');
+    const bootVal     = document.getElementById('bootVal');
+    const bottomStatus= document.getElementById('bottomStatus');
+    const bottomDate  = document.getElementById('bottomDate');
+
+    // ---------- App state ----------
+    let state = 'idle';
+    let micStream = null;
+    let mediaRecorder = null;
+    let audioChunks = [];
+    let currentController = null;
+    let currentAudioEl = null;
+
+    let audioCtx = null;
+    let micAnalyser = null;
+    let ttsAnalyser = null;
+    let micDataArray = null;
+    let ttsFreqArray = null;
+    const scratch = new Uint8Array(512);
+
+    const vad = { hasSpoken: false, lastLoudTime: 0 };
+    let interruptLoudSince = null;
+
+    const VAD_THRESHOLD = 0.055;
+    const SILENCE_STOP_MS = 700;
+    const INTERRUPT_SUSTAIN_MS = 220;
+
+    const STANDBY_TEXT = 'Standby — say "Hey Rayyan" or tap to speak';
+
+    let audioQueue = [];
+    let queuePlaying = false;
+
+    const WAKE_POLL_INTERVAL_MS = 2500;
+    const WAKE_CLIP_MS = 1700;
+    let wakePollTimer = null;
+    let wakeRecording = false;
+
+    let sessionExchanges = 0;
+    const sessionMessages = [];
+
+    // ============================================================
+    // SYSTEM MONITORING
+    // ============================================================
+    function updateTime() {
+      const now = new Date();
+      const hh = String(now.getHours()).padStart(2, '0');
+      const mm = String(now.getMinutes()).padStart(2, '0');
+      const ss = String(now.getSeconds()).padStart(2, '0');
+      sysTime.textContent = `${hh}:${mm}:${ss}`;
+      const hh12 = now.getHours() % 12 || 12;
+      const ampm = now.getHours() >= 12 ? 'PM' : 'AM';
+      sysTimeSub.textContent = `${hh12}:${mm} ${ampm}`;
+      const options = { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' };
+      sysDate.textContent = now.toLocaleDateString(undefined, options).toUpperCase();
+      bottomDate.textContent = now.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' }) + ' · ' + now.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
+    }
+    setInterval(updateTime, 1000);
+    updateTime();
+
+    // ---------- Render performance (measured from the real animation loop) ----------
+    let fpsFrames = 0;
+    let fpsLast = performance.now();
+    function fpsLoop(t) {
+      fpsFrames++;
+      const elapsed = t - fpsLast;
+      if (elapsed >= 1000) {
+        fpsVal.textContent = Math.min(999, Math.round((fpsFrames * 1000) / elapsed));
+        frameVal.textContent = (elapsed / fpsFrames).toFixed(1);
+        fpsFrames = 0;
+        fpsLast = t;
+      }
+      requestAnimationFrame(fpsLoop);
+    }
+    requestAnimationFrame(fpsLoop);
+
+    // ---------- REAL system stats (CPU / RAM / disk / network) ----------
+    // Polled once a second from the backend (/api/system-stats, read with
+    // psutil). Browsers can't see real disk/RAM/network numbers, so these
+    // come from your actual machine - nothing here is estimated.
+    function fmtBytes(n) {
+      if (n == null || isNaN(n)) return '--';
+      const units = ['B', 'KB', 'MB', 'GB', 'TB'];
+      let i = 0;
+      let v = n;
+      while (v >= 1024 && i < units.length - 1) { v /= 1024; i++; }
+      const digits = i === 0 ? 0 : v >= 100 ? 0 : v >= 10 ? 1 : 2;
+      return v.toFixed(digits) + ' ' + units[i];
+    }
+    function fmtRate(bps) { return fmtBytes(bps) + '/s'; }
+    function fmtUptime(sec) {
+      if (sec == null || isNaN(sec)) return '--';
+      const d = Math.floor(sec / 86400);
+      const h = Math.floor((sec % 86400) / 3600);
+      const m = Math.floor((sec % 3600) / 60);
+      if (d > 0) return d + 'd ' + h + 'h';
+      if (h > 0) return h + 'h ' + m + 'm';
+      return m + 'm';
+    }
+
+    function renderStats(st) {
+      const cpu = Math.max(0, Math.min(100, st.cpu_percent || 0));
+      cpuUsage.textContent = Math.round(cpu) + '%';
+      cpuBar.style.width = cpu + '%';
+      cpuCores.textContent = st.cpu_cores ?? '--';
+
+      ramUsed.textContent = fmtBytes(st.ram_used);
+      ramTotal.textContent = fmtBytes(st.ram_total);
+      ramBar.style.width = Math.min(100, st.ram_percent || 0) + '%';
+
+      diskUsed.textContent = fmtBytes(st.disk_used);
+      diskFree.textContent = fmtBytes(st.disk_free);
+      diskBar.style.width = Math.min(100, st.disk_percent || 0) + '%';
+
+      const down = st.net_down_bps || 0;
+      const up = st.net_up_bps || 0;
+      netType.textContent = fmtRate(down);
+      netLatency.textContent = fmtRate(up);
+      const online = st.net_online !== false;
+      netLabel.textContent = online ? 'ONLINE' : 'OFFLINE';
+      const total = down + up;
+      document.getElementById('dot1').classList.toggle('active', online);
+      document.getElementById('dot2').classList.toggle('active', online && total > 1024);
+      document.getElementById('dot3').classList.toggle('active', online && total > 100 * 1024);
+      document.getElementById('dot4').classList.toggle('active', online && total > 1024 * 1024);
+
+      bootVal.textContent = fmtUptime(st.uptime_s);
+    }
+
+    function renderStatsOffline() {
+      cpuUsage.textContent = '--%'; cpuBar.style.width = '0%'; cpuCores.textContent = '--';
+      ramUsed.textContent = '--'; ramTotal.textContent = '--'; ramBar.style.width = '0%';
+      diskUsed.textContent = '--'; diskFree.textContent = '--'; diskBar.style.width = '0%';
+      netType.textContent = '--'; netLatency.textContent = '--';
+      netLabel.textContent = 'BACKEND OFF';
+      ['dot1', 'dot2', 'dot3', 'dot4'].forEach(id => document.getElementById(id).classList.remove('active'));
+      bootVal.textContent = '--';
+    }
+
+    let statsFailCount = 0;
+    async function pollSystemStats() {
+      try {
+        const res = await fetch(BACKEND + '/api/system-stats', { cache: 'no-store' });
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        renderStats(await res.json());
+        statsFailCount = 0;
+      } catch (e) {
+        if (++statsFailCount >= 2) renderStatsOffline();
+      }
+    }
+    setInterval(pollSystemStats, 1000);
+    pollSystemStats();
+
+    function updateGPUTier() {
+      try {
+        const canvas = document.createElement('canvas');
+        const gl = canvas.getContext('webgl') || canvas.getContext('experimental-webgl');
+        if (!gl) { gpuVal.textContent = 'N/A'; return; }
+        const debugInfo = gl.getExtension('WEBGL_debug_renderer_info');
+        if (debugInfo) {
+          const renderer = String(gl.getParameter(debugInfo.UNMASKED_RENDERER_WEBGL));
+          gpuVal.textContent =
+            /nvidia|geforce|rtx|gtx/i.test(renderer) ? 'NVIDIA' :
+            /amd|radeon/i.test(renderer) ? 'AMD' :
+            /intel/i.test(renderer) ? 'INTEL' :
+            /apple/i.test(renderer) ? 'APPLE' :
+            /swiftshader|software|llvmpipe/i.test(renderer) ? 'CPU' : 'GPU';
+          gpuVal.title = renderer;
+        } else {
+          gpuVal.textContent = 'OK';
+        }
+      } catch {
+        gpuVal.textContent = 'N/A';
+      }
+    }
+    setTimeout(updateGPUTier, 2000);
+
+
+    const bootTime = Date.now();
+    function updateUptime() {
+      const elapsed = Math.floor((Date.now() - bootTime) / 1000);
+      const mins = Math.floor(elapsed / 60);
+      const secs = elapsed % 60;
+      uptimeVal.textContent = `${mins}:${String(secs).padStart(2, '0')}`;
+    }
+    setInterval(updateUptime, 1000);
+
+    // ============================================================
+    // UI HELPERS
+    // ============================================================
+    let fatalTimer = null;
+    function showFatalNote(msg) {
+      console.error(msg);
+      fatalNote.textContent = msg;
+      fatalNote.style.display = 'block';
+      clearTimeout(fatalTimer);
+      fatalTimer = setTimeout(() => { fatalNote.style.display = 'none'; }, 9000);
+    }
+    window.addEventListener('error', (e) => showFatalNote('Script error: ' + e.message));
+    window.addEventListener('unhandledrejection', (e) => showFatalNote('Error: ' + (e.reason?.message || e.reason)));
+
+    function setState(next, statusText) {
+      state = next;
+      statusLine.textContent = statusText;
+      statusLine.classList.remove('listening', 'speaking', 'awaiting');
+      if (next === 'listening') statusLine.classList.add('listening');
+      if (next === 'speaking') statusLine.classList.add('speaking');
+      if (next === 'awaiting') statusLine.classList.add('awaiting');
+      visualizer.classList.toggle('active', next === 'listening' || next === 'speaking');
+      visualizer.classList.toggle('listening', next === 'listening');
+      bottomStatus.textContent = next === 'idle' ? 'All systems nominal' : next.toUpperCase();
+      if (next === 'idle') scheduleWakePoll();
+      else stopWakePolling();
+    }
+
+    function logToSession(who, text) {
+      const entry = document.createElement('div');
+      entry.className = 'history-msg ' + who;
+      const label = document.createElement('span');
+      label.className = 'who';
+      label.textContent = who === 'user' ? 'YOU' : 'JARVIS';
+      const body = document.createElement('div');
+      body.textContent = text;
+      entry.appendChild(label);
+      entry.appendChild(body);
+      logPanel.appendChild(entry);
+      logPanel.scrollTop = logPanel.scrollHeight;
+      sessionMessages.push({ role: who, content: text, created_at: new Date().toISOString() });
+      if (who === 'user') sessionExchanges++;
+      document.getElementById('sessionFoot').textContent = sessionExchanges + ' exchange' + (sessionExchanges !== 1 ? 's' : '');
+    }
+
+    let currentJarvisCaptionEl = null;
+    let currentReplyText = '';
+    let isSearchTurn = false;
+
+    function startTurnCaptions(userText) {
+      isSearchTurn = false;
+      captions.innerHTML = '';
+      const userLine = document.createElement('div');
+      userLine.className = 'caption-line user';
+      userLine.textContent = 'You: ' + userText;
+      captions.appendChild(userLine);
+      requestAnimationFrame(() => userLine.classList.add('show'));
+      const jarvisLine = document.createElement('div');
+      jarvisLine.className = 'caption-line jarvis';
+      jarvisLine.textContent = '';
+      captions.appendChild(jarvisLine);
+      requestAnimationFrame(() => jarvisLine.classList.add('show'));
+      currentJarvisCaptionEl = jarvisLine;
+      currentReplyText = '';
+      logToSession('user', userText);
+    }
+
+    function appendJarvisCaption(sentence) {
+      currentReplyText = currentReplyText ? currentReplyText + ' ' + sentence : sentence;
+      if (currentJarvisCaptionEl) currentJarvisCaptionEl.textContent = currentReplyText;
+    }
+
+    function finalizeTurn() {
+      // Search turns are logged via the explicit 'web_search_summary'
+      // message instead (clearly labeled, and sent as one clean block from
+      // the backend) - skip the generic log here so it isn't duplicated.
+      if (currentReplyText && !isSearchTurn) logToSession('jarvis', currentReplyText);
+      isSearchTurn = false;
+    }
+
+    // ============================================================
+    // BUTTON WIRING
+    // ============================================================
+    logToggleBtn.addEventListener('click', () => openPanel('session'));
+    historyToggleBtn.addEventListener('click', () => openPanel('history'));
+
+    resetBtn.addEventListener('click', async () => {
+      if (!confirm('Reset JARVIS\'s active memory?')) return;
+      try { await fetch(BACKEND + '/api/reset', { method: 'POST' }); } catch (e) { /* ignore */ }
+      logPanel.innerHTML = '';
+      captions.innerHTML = '';
+      sessionMessages.length = 0;
+      sessionExchanges = 0;
+      if (pendingAction) { pendingAction = null; hideActionModal(); }
+      document.getElementById('sessionFoot').textContent = '0 exchanges';
+      setState('idle', 'conversation reset');
+      setTimeout(() => setState('idle', STANDBY_TEXT), 1200);
+    });
+
+    enableBtn.addEventListener('click', async () => {
+      enableBtn.disabled = true;
+      enableBtn.textContent = 'Requesting microphone...';
+      try {
+        await initAudio();
+        permOverlay.classList.add('hidden');
+        setState('idle', STANDBY_TEXT);
+        pollSystemStats();
+        updateUptime();
+      } catch (err) {
+        enableBtn.disabled = false;
+        enableBtn.textContent = 'Initialize System';
+        permText.textContent = 'Microphone access failed: ' + (err.message || err) + '. Check your browser mic permissions, then try again.';
+      }
+    });
+
+    // ============================================================
+    // PANEL CONTROLLER
+    // ============================================================
+    function openPanel(tab) {
+      sidePanel.classList.add('open');
+      sidePanel.setAttribute('aria-hidden', 'false');
+      panelBackdrop.classList.add('open');
+      switchTab(tab);
+    }
+    function closePanel() {
+      sidePanel.classList.remove('open');
+      sidePanel.setAttribute('aria-hidden', 'true');
+      panelBackdrop.classList.remove('open');
+    }
+    function switchTab(tab) {
+      document.querySelectorAll('.tab').forEach((t) => {
+        t.classList.toggle('active', t.dataset.tab === tab);
+      });
+      document.querySelectorAll('.pane').forEach((p) => {
+        p.classList.toggle('active', p.dataset.pane === tab);
+      });
+      if (tab === 'history') {
+        loadHistory(historySearch.value.trim());
+        setTimeout(() => historySearch.focus({ preventScroll: true }), 260);
+      }
+    }
+    closePanelBtn.addEventListener('click', closePanel);
+    panelBackdrop.addEventListener('click', closePanel);
+    document.querySelectorAll('.tab').forEach((tab) => {
+      tab.addEventListener('click', () => switchTab(tab.dataset.tab));
+    });
+
+    // ============================================================
+    // HISTORY
+    // ============================================================
+    function formatDayHeading(iso) {
+      const d = new Date(iso);
+      const today = new Date();
+      const yesterday = new Date(); yesterday.setDate(today.getDate() - 1);
+      const sameDay = (a, b) => a.toDateString() === b.toDateString();
+      if (sameDay(d, today)) return 'Today';
+      if (sameDay(d, yesterday)) return 'Yesterday';
+      return d.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' });
+    }
+
+    function renderHistory(messages) {
+      historyResults.innerHTML = '';
+      if (!messages.length) {
+        historyResults.innerHTML = '<div class="history-empty">No matching history in the last 7 days.</div>';
+        return;
+      }
+      let lastDay = null;
+      messages.forEach(m => {
+        const day = formatDayHeading(m.created_at);
+        if (day !== lastDay) {
+          const heading = document.createElement('div');
+          heading.className = 'history-day';
+          heading.textContent = day;
+          historyResults.appendChild(heading);
+          lastDay = day;
+        }
+        const entry = document.createElement('div');
+        entry.className = 'history-msg ' + m.role;
+        const who = document.createElement('span');
+        who.className = 'who';
+        who.textContent = m.role === 'user' ? 'YOU' : 'JARVIS';
+        const body = document.createElement('div');
+        body.textContent = m.content;
+        entry.appendChild(who);
+        entry.appendChild(body);
+        historyResults.appendChild(entry);
+      });
+      historyResults.scrollTop = historyResults.scrollHeight;
+    }
+
+    async function loadHistory(query) {
+      try {
+        const url = BACKEND + '/api/history' + (query ? '?q=' + encodeURIComponent(query) : '');
+        const res = await fetch(url);
+        const data = await res.json();
+        renderHistory(data.messages || []);
+        const retention = data.retention_days ?? 7;
+        document.getElementById('retentionNote').textContent = `History is stored in Supabase and auto-deleted after ${retention} days.`;
+        document.getElementById('historyFoot').textContent = `Retention ${retention}d`;
+      } catch (e) {
+        historyResults.innerHTML = '<div class="history-empty">Could not load history — is main.py running?</div>';
+      }
+    }
+
+    let historySearchDebounce = null;
+    historySearch.addEventListener('input', () => {
+      clearTimeout(historySearchDebounce);
+      historySearchDebounce = setTimeout(() => loadHistory(historySearch.value.trim()), 250);
+    });
+
+    // ============================================================
+    // AUDIO PIPELINE
+    // ============================================================
+    function getVolume(analyser, dataArray) {
+      if (!analyser) return 0;
+      analyser.getByteTimeDomainData(dataArray);
+      let sum = 0;
+      for (let i = 0; i < dataArray.length; i++) {
+        const v = (dataArray[i] - 128) / 128;
+        sum += v * v;
+      }
+      return Math.sqrt(sum / dataArray.length);
+    }
+
+    async function initAudio() {
+      audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+      micStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const micSource = audioCtx.createMediaStreamSource(micStream);
+      micAnalyser = audioCtx.createAnalyser();
+      micAnalyser.fftSize = 512;
+      micDataArray = new Uint8Array(micAnalyser.fftSize);
+      micSource.connect(micAnalyser);
+      ttsAnalyser = audioCtx.createAnalyser();
+      ttsAnalyser.fftSize = 128;
+      ttsFreqArray = new Uint8Array(ttsAnalyser.frequencyBinCount);
+    }
+
+    function enqueueAudio(base64) {
+      if (!base64) return;
+      audioQueue.push(base64);
+      if (!queuePlaying) playNextInQueue();
+    }
+
+    function playNextInQueue() {
+      if (audioQueue.length === 0) {
+        queuePlaying = false;
+        if (state === 'speaking') setState('idle', STANDBY_TEXT);
+        return;
+      }
+      queuePlaying = true;
+      const base64 = audioQueue.shift();
+      const audioEl = new Audio('data:audio/wav;base64,' + base64);
+      currentAudioEl = audioEl;
+      try {
+        const src = audioCtx.createMediaElementSource(audioEl);
+        src.connect(ttsAnalyser);
+        ttsAnalyser.connect(audioCtx.destination);
+      } catch (e) {
+        console.warn('TTS analyser hookup failed', e);
+      }
+      audioEl.onended = () => playNextInQueue();
+      audioEl.play().catch(err => console.warn('playback blocked', err));
+      setState('speaking', 'Speaking... (talk to interrupt)');
+    }
+
+    function clearAudioQueue() {
+      audioQueue = [];
+      queuePlaying = false;
+      if (currentAudioEl) {
+        currentAudioEl.onended = null;
+        currentAudioEl.pause();
+        currentAudioEl.currentTime = 0;
+        currentAudioEl = null;
+      }
+    }
+
+    // ============================================================
+    // RECORDING FLOW
+    // ============================================================
+    async function startRecording() {
+      if (!micStream) { setState('idle', 'no microphone access'); return; }
+      audioChunks = [];
+      mediaRecorder = new MediaRecorder(micStream);
+      mediaRecorder.ondataavailable = (e) => audioChunks.push(e.data);
+      mediaRecorder.start();
+      vad.hasSpoken = false;
+      vad.lastLoudTime = performance.now();
+      setState('listening', 'Listening... (pause when done)');
+    }
+
+    function stopRecordingAndSend() {
+      if (!mediaRecorder || mediaRecorder.state === 'inactive') return;
+      mediaRecorder.onstop = async () => {
+        const blob = new Blob(audioChunks, { type: 'audio/webm' });
+        if (blob.size < 1200) { setState('idle', STANDBY_TEXT); return; }
+        await sendAudio(blob);
+      };
+      mediaRecorder.stop();
+    }
+
+    function interruptAndListen() {
+      clearAudioQueue();
+      if (currentController) { currentController.abort(); currentController = null; }
+      startRecording();
+    }
+
+    async function sendAudio(blob) {
+      setState('thinking', 'Thinking...');
+      currentController = new AbortController();
+      const formData = new FormData();
+      formData.append('audio', blob, 'speech.webm');
+      try {
+        const res = await fetch(BACKEND + '/api/voice-chat-stream', {
+          method: 'POST', body: formData, signal: currentController.signal,
+        });
+        if (!res.ok || !res.body) throw new Error('HTTP ' + res.status);
+        const reader = res.body.getReader();
+        const decoder = new TextDecoder();
+        let buf = '';
+        let gotAnySentence = false;
+
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          buf += decoder.decode(value, { stream: true });
+          let idx;
+          while ((idx = buf.indexOf('\n')) >= 0) {
+            const line = buf.slice(0, idx).trim();
+            buf = buf.slice(idx + 1);
+            if (!line) continue;
+            let msg;
+            try { msg = JSON.parse(line); } catch (e) { continue; }
+            if (msg.type === 'user_text') {
+              if (!msg.text) {
+                setState('idle', "didn't catch that — tap to try again");
+                currentController = null;
+                return;
+              }
+              startTurnCaptions(msg.text);
+            } else if (msg.type === 'web_search') {
+              isSearchTurn = true;
+              if (currentJarvisCaptionEl) {
+                currentJarvisCaptionEl.textContent = '🔎 Searching the web for “' + msg.query + '”…';
+              }
+            } else if (msg.type === 'web_search_status') {
+              if (currentJarvisCaptionEl) currentJarvisCaptionEl.textContent = '🔎 ' + msg.text;
+            } else if (msg.type === 'web_search_filler') {
+              enqueueAudio(msg.audio_base64);
+            } else if (msg.type === 'web_search_results') {
+              const n = (msg.results || []).length;
+              logToSession('jarvis', n
+                ? `🔎 Found ${n} result${n !== 1 ? 's' : ''} for "${msg.query}": ` + msg.results.map(r => r.title).join(' · ')
+                : `🔎 No results found for "${msg.query}".`);
+            } else if (msg.type === 'web_search_summary') {
+              if (msg.summary) logToSession('jarvis', '🧠 ' + msg.summary);
+            } else if (msg.type === 'sentence') {
+              gotAnySentence = true;
+              appendJarvisCaption(msg.text);
+              enqueueAudio(msg.audio_base64);
+            } else if (msg.type === 'action_proposal') {
+              if (currentJarvisCaptionEl) {
+                currentJarvisCaptionEl.textContent = msg.description || 'Awaiting confirmation';
+              }
+              showActionModal(msg);
+            } else if (msg.type === 'error') {
+              console.error('stream error:', msg.message);
+            } else if (msg.type === 'done') {
+              finalizeTurn();
+            }
+          }
+        }
+        currentController = null;
+        if (!gotAnySentence && state === 'thinking') {
+          setState('idle', STANDBY_TEXT);
+        }
+      } catch (err) {
+        currentController = null;
+        if (err.name === 'AbortError') return;
+        console.error(err);
+        setState('idle', 'backend unreachable — is main.py running?');
+      }
+    }
+
+    // ============================================================
+    // ACTION CONFIRMATION MODAL
+    // ============================================================
+    function showActionModal(proposal) {
+      pendingAction = proposal;
+      actionDesc.textContent = proposal.description || 'System action requested.';
+      actionTarget.textContent = proposal.target || '';
+      actionOverlay.classList.add('open');
+      setState('awaiting', 'Confirm action');
+    }
+
+    function hideActionModal() {
+      actionOverlay.classList.remove('open');
+    }
+
+    function announceSystemResult(text, audioB64) {
+      captions.innerHTML = '';
+      const line = document.createElement('div');
+      line.className = 'caption-line jarvis';
+      line.textContent = text;
+      captions.appendChild(line);
+      requestAnimationFrame(() => line.classList.add('show'));
+      logToSession('jarvis', text);
+      if (audioB64) enqueueAudio(audioB64);
+      else setState('idle', STANDBY_TEXT);
+    }
+
+    async function resolveAction(approved) {
+      if (!pendingAction) return;
+      const plan = pendingAction;
+      pendingAction = null;
+      hideActionModal();
+
+      if (audioCtx && audioCtx.state === 'suspended') {
+        try { await audioCtx.resume(); } catch (e) { /* ignore */ }
+      }
+      if (!approved) {
+        try {
+          await fetch(BACKEND + '/api/system/cancel', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ plan_id: plan.plan_id, approved: false }),
+          });
+        } catch (e) { /* ignore */ }
+        setState('idle', STANDBY_TEXT);
+        return;
+      }
+      setState('thinking', 'Executing action...');
+      try {
+        const res = await fetch(BACKEND + '/api/system/execute', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ plan_id: plan.plan_id, approved: true }),
+        });
+        const data = await res.json();
+        announceSystemResult(data.message || 'Done.', data.audio_base64 || null);
+      } catch (e) {
+        announceSystemResult('Backend unreachable — is main.py running?', null);
+      }
+    }
+    actionApproveBtn.addEventListener('click', () => resolveAction(true));
+    actionCancelBtn.addEventListener('click', () => resolveAction(false));
+
+    // ============================================================
+    // COMPUTER VISION
+    // ============================================================
+    async function startVision() {
+      if (visionStream) return;
+      try {
+        visionStream = await navigator.mediaDevices.getUserMedia({
+          video: { width: { ideal: 1280 }, height: { ideal: 720 }, facingMode: 'environment' },
+          audio: false,
+        });
+        visionVideo.srcObject = visionStream;
+        visionPanel.classList.add('open');
+        visionPanel.setAttribute('aria-hidden', 'false');
+        visionToggleBtn.classList.add('active');
+        visionStatus.textContent = 'Sensor online. Point at something.';
+      } catch (e) {
+        visionStatus.textContent = 'Camera unavailable: ' + (e.message || e);
+        showFatalNote('Camera access failed — check Windows Privacy → Camera settings.');
+      }
+    }
+
+    function stopVision() {
+      if (visionStream) {
+        visionStream.getTracks().forEach(t => t.stop());
+        visionStream = null;
+      }
+      visionVideo.srcObject = null;
+      visionPanel.classList.remove('open');
+      visionPanel.setAttribute('aria-hidden', 'true');
+      visionToggleBtn.classList.remove('active');
+    }
+
+    visionToggleBtn.addEventListener('click', () => {
+      if (visionStream) stopVision();
+      else startVision();
+    });
+    visionCloseBtn.addEventListener('click', stopVision);
+
+    function captureFrame() {
+      if (!visionStream || !visionVideo.videoWidth) return Promise.resolve(null);
+      const canvas = document.createElement('canvas');
+      canvas.width  = visionVideo.videoWidth;
+      canvas.height = visionVideo.videoHeight;
+      canvas.getContext('2d').drawImage(visionVideo, 0, 0);
+      return new Promise(res => canvas.toBlob(res, 'image/jpeg', 0.85));
+    }
+
+    async function sendVision(endpoint, formData) {
+      const res = await fetch(BACKEND + endpoint, { method: 'POST', body: formData });
+      return res.json();
+    }
+
+    // --- Describe scene ---
+    visionDescribeBtn.addEventListener('click', async () => {
+      if (visionBusy) return;
+      visionBusy = true; visionDescribeBtn.disabled = true;
+      visionStatus.textContent = 'Analyzing scene…';
+      try {
+        const blob = await captureFrame();
+        if (!blob) { visionStatus.textContent = 'Sensor still warming up.'; return; }
+        const fd = new FormData();
+        fd.append('image', blob, 'frame.jpg');
+        const data = await sendVision('/api/vision/describe', fd);
+        if (!data.ok) { visionStatus.textContent = 'Error: ' + (data.error || 'unknown'); return; }
+        visionStatus.textContent = data.text;
+        announceSystemResult(data.text, data.audio_base64 || null);
+      } catch (e) {
+        visionStatus.textContent = 'Backend unreachable — is main.py running?';
+      } finally {
+        visionBusy = false; visionDescribeBtn.disabled = false;
+      }
+    });
+
+    // --- Read text aloud ---
+    visionReadBtn.addEventListener('click', async () => {
+      if (visionBusy) return;
+      visionBusy = true; visionReadBtn.disabled = true;
+      visionStatus.textContent = 'Reading text…';
+      try {
+        const blob = await captureFrame();
+        if (!blob) { visionStatus.textContent = 'Sensor still warming up.'; return; }
+        const fd = new FormData();
+        fd.append('image', blob, 'frame.jpg');
+        const data = await sendVision('/api/vision/ocr', fd);
+        if (!data.ok) { visionStatus.textContent = 'Error: ' + (data.error || 'unknown'); return; }
+        const spoken = data.text ? data.text : "I didn't see any text.";
+        visionStatus.textContent = '“' + spoken + '”';
+        try {
+          const r = await fetch(BACKEND + '/api/speak', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ text: spoken }),
+          });
+          const s = await r.json();
+          if (s.audio_base64) enqueueAudio(s.audio_base64);
+        } catch {}
+        logToSession('jarvis', '[OCR] ' + spoken);
+      } catch (e) {
+        visionStatus.textContent = 'Backend unreachable — is main.py running?';
+      } finally {
+        visionBusy = false; visionReadBtn.disabled = false;
+      }
+    });
+
+    // --- Read a name -> propose creating a folder ---
+    visionFolderBtn.addEventListener('click', async () => {
+      if (visionBusy) return;
+      visionBusy = true; visionFolderBtn.disabled = true;
+      visionStatus.textContent = 'Reading name…';
+      try {
+        const blob = await captureFrame();
+        if (!blob) { visionStatus.textContent = 'Sensor still warming up.'; return; }
+        const fd = new FormData();
+        fd.append('image', blob, 'frame.jpg');
+        const data = await sendVision('/api/vision/ocr-to-folder', fd);
+        if (!data.ok) { visionStatus.textContent = 'Error: ' + (data.error || 'unknown'); return; }
+        visionStatus.textContent = 'Read “' + data.extracted_name + '”.';
+        showActionModal({
+          plan_id: data.plan_id,
+          action: 'create_folder',
+          target: data.target,
+          description: 'Create a folder named “' + data.extracted_name + '”?',
+        });
+      } catch (e) {
+        visionStatus.textContent = 'Backend unreachable — is main.py running?';
+      } finally {
+        visionBusy = false; visionFolderBtn.disabled = false;
+      }
+    });
+
+    // ============================================================
+    // CLICK / INTERRUPT INPUT
+    // ============================================================
+    let didDrag = false;
+    container.addEventListener('pointerdown', () => { didDrag = false; });
+    container.addEventListener('pointermove', (e) => { if (e.buttons) didDrag = true; });
+    container.addEventListener('click', async () => {
+      if (didDrag) return;
+      if (pendingAction) return;
+      if (audioCtx && audioCtx.state === 'suspended') await audioCtx.resume();
+      if (state === 'idle') startRecording();
+      else if (state === 'listening') stopRecordingAndSend();
+      else if (state === 'thinking' || state === 'speaking') interruptAndListen();
+    });
+
+    // ============================================================
+    // VAD + VISUALIZER
+    // ============================================================
+    function vadTick() {
+      const now = performance.now();
+      const micVol = getVolume(micAnalyser, micDataArray);
+      if (state === 'listening') {
+        if (micVol > VAD_THRESHOLD) { vad.hasSpoken = true; vad.lastLoudTime = now; }
+        else if (vad.hasSpoken && now - vad.lastLoudTime > SILENCE_STOP_MS) { stopRecordingAndSend(); }
+      }
+      if (state === 'speaking') {
+        if (micVol > VAD_THRESHOLD) {
+          if (interruptLoudSince === null) interruptLoudSince = now;
+          else if (now - interruptLoudSince > INTERRUPT_SUSTAIN_MS) {
+            interruptLoudSince = null;
+            interruptAndListen();
+          }
+        } else {
+          interruptLoudSince = null;
+        }
+      }
+      return micVol;
+    }
+
+    function updateVisualizerBars() {
+      if (state === 'listening' && micAnalyser) {
+        micAnalyser.getByteFrequencyData(scratch);
+        for (let i = 0; i < bars.length; i++) bars[i].style.height = (12 + (scratch[i * 4] / 255) * 88) + '%';
+      } else if (state === 'speaking' && ttsAnalyser) {
+        ttsAnalyser.getByteFrequencyData(ttsFreqArray);
+        for (let i = 0; i < bars.length; i++) bars[i].style.height = (12 + (ttsFreqArray[i * 2] / 255) * 88) + '%';
+      }
+    }
+
+    // ============================================================
+    // WAKE WORD
+    // ============================================================
+    function scheduleWakePoll() {
+      clearTimeout(wakePollTimer);
+      if (!micStream) return;
+      wakePollTimer = setTimeout(runWakePoll, WAKE_POLL_INTERVAL_MS);
+    }
+
+    function stopWakePolling() {
+      clearTimeout(wakePollTimer);
+      wakePollTimer = null;
+    }
+
+    async function runWakePoll() {
+      if (state !== 'idle' || !micStream || wakeRecording) { scheduleWakePoll(); return; }
+      wakeRecording = true;
+      try {
+        const chunks = [];
+        const rec = new MediaRecorder(micStream);
+        rec.ondataavailable = (e) => chunks.push(e.data);
+        const stopped = new Promise(resolve => { rec.onstop = resolve; });
+        rec.start();
+        await new Promise(r => setTimeout(r, WAKE_CLIP_MS));
+        if (rec.state !== 'inactive') rec.stop();
+        await stopped;
+        wakeRecording = false;
+        if (state !== 'idle') { return; }
+        const blob = new Blob(chunks, { type: 'audio/webm' });
+        if (blob.size < 800) { scheduleWakePoll(); return; }
+        const formData = new FormData();
+        formData.append('audio', blob, 'wake.webm');
+        const res = await fetch(BACKEND + '/api/wake-check', { method: 'POST', body: formData });
+        const data = await res.json();
+        if (data.detected && state === 'idle') {
+          if (audioCtx && audioCtx.state === 'suspended') await audioCtx.resume();
+          startRecording();
+          return;
+        }
+      } catch (e) {
+        console.warn('wake-word poll failed', e);
+        wakeRecording = false;
+      }
+      scheduleWakePoll();
+    }
+
+    // ============================================================
+    // THREE.JS SCENE
+    // ============================================================
+    async function initScene() {
+      const THREE = await import('three');
+      const { OrbitControls } = await import('three/addons/controls/OrbitControls.js');
+      const { EffectComposer } = await import('three/addons/postprocessing/EffectComposer.js');
+      const { RenderPass } = await import('three/addons/postprocessing/RenderPass.js');
+      const { UnrealBloomPass } = await import('three/addons/postprocessing/UnrealBloomPass.js');
+      const { RoundedBoxGeometry } = await import('three/addons/geometries/RoundedBoxGeometry.js');
+      const { RoomEnvironment } = await import('three/addons/environments/RoomEnvironment.js');
+
+      const scene = new THREE.Scene();
+      scene.fog = new THREE.FogExp2(0x080706, 0.02);
+      const camera = new THREE.PerspectiveCamera(45, window.innerWidth / window.innerHeight, 0.1, 1000);
+      camera.position.set(0, 0.2, 10.5);
+      const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+      renderer.setSize(window.innerWidth, window.innerHeight);
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+      renderer.toneMapping = THREE.ReinhardToneMapping;
+      container.appendChild(renderer.domElement);
+
+      const controls = new OrbitControls(camera, renderer.domElement);
+      controls.enableDamping = true;
+      controls.dampingFactor = 0.05;
+      controls.autoRotate = false;
+      controls.minAzimuthAngle = -0.9;
+      controls.maxAzimuthAngle = 0.9;
+      controls.minPolarAngle = 1.15;
+      controls.maxPolarAngle = 1.95;
+      controls.enableZoom = false;
+      controls.enablePan = false;
+
+      const pmrem = new THREE.PMREMGenerator(renderer);
+      scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+      scene.add(new THREE.AmbientLight(0xffffff, 0.25));
+      const light1 = new THREE.PointLight(0xe8954a, 50, 20);
+      light1.position.set(5, 5, 5);
+      scene.add(light1);
+      const light2 = new THREE.PointLight(0x4ae8d8, 30, 20);
+      light2.position.set(-5, -5, 5);
+      scene.add(light2);
+
+      // ======================= ROBOT HEAD =======================
+      const robot = new THREE.Group();
+      robot.position.y = 0.95;
+      scene.add(robot);
+
+      const metalDark  = new THREE.MeshStandardMaterial({ color: 0x2b2621, metalness: 0.9,  roughness: 0.34, envMapIntensity: 1.0 });
+      const metalMid   = new THREE.MeshStandardMaterial({ color: 0x4d443b, metalness: 0.95, roughness: 0.24, envMapIntensity: 1.2 });
+      const glossBlack = new THREE.MeshStandardMaterial({ color: 0x050505, metalness: 1.0,  roughness: 0.07, envMapIntensity: 1.5 });
+      const trimMat    = new THREE.MeshStandardMaterial({ color: 0xe8954a, emissive: 0xe8954a, emissiveIntensity: 1.3, metalness: 0.3, roughness: 0.4 });
+      const eyeMat     = new THREE.MeshStandardMaterial({ color: 0xffa040, emissive: 0xffa040, emissiveIntensity: 2.6, roughness: 0.3 });
+      const eyeCoreMat = new THREE.MeshStandardMaterial({ color: 0xffe2b8, emissive: 0xffe2b8, emissiveIntensity: 3.2, roughness: 0.3 });
+      const mouthMat   = new THREE.MeshStandardMaterial({ color: 0xffa040, emissive: 0xffa040, emissiveIntensity: 1.6, roughness: 0.4 });
+      const earMat     = new THREE.MeshStandardMaterial({ color: 0xffa040, emissive: 0xffa040, emissiveIntensity: 1.8, roughness: 0.4 });
+      const antMat     = new THREE.MeshStandardMaterial({ color: 0xffa040, emissive: 0xffa040, emissiveIntensity: 2.0, roughness: 0.3 });
+      const reactorMat = new THREE.MeshStandardMaterial({ color: 0x4ae8d8, emissive: 0x4ae8d8, emissiveIntensity: 2.2, roughness: 0.3 });
+
+      const rbox = (w, h, d, r, mat, x, y, z, parent) => {
+        const m = new THREE.Mesh(new RoundedBoxGeometry(w, h, d, 6, r), mat);
+        m.position.set(x, y, z);
+        (parent || head).add(m);
+        return m;
+      };
+
+      const head = new THREE.Group();
+      robot.add(head);
+
+      // skull + faceplate + chin
+      rbox(3.1, 3.3, 2.9, 0.55, metalDark, 0, 0, 0);
+      rbox(2.75, 2.5, 0.35, 0.2, metalMid, 0, 0.1, 1.38);
+      rbox(2.3, 0.55, 0.4, 0.16, metalMid, 0, -1.22, 1.28);
+      rbox(1.7, 0.05, 0.06, 0.02, trimMat, 0, 1.2, 1.57);           // forehead light strip
+
+      // visor + eyes
+      rbox(2.45, 1.05, 0.22, 0.18, glossBlack, 0, 0.45, 1.58);
+      const eyeL = new THREE.Group(); eyeL.position.set(-0.62, 0.45, 1.72); head.add(eyeL);
+      const eyeR = new THREE.Group(); eyeR.position.set( 0.62, 0.45, 1.72); head.add(eyeR);
+      [eyeL, eyeR].forEach((g) => {
+        rbox(0.74, 0.32, 0.1, 0.09, eyeMat,     0, 0, 0,    g);
+        rbox(0.46, 0.14, 0.1, 0.05, eyeCoreMat, 0, 0, 0.05, g);
+      });
+      // brow ridges (angled slightly inward for a focused look)
+      const browL = rbox(1.05, 0.13, 0.2, 0.05, metalMid, -0.62, 0.93, 1.62); browL.rotation.z = -0.1;
+      const browR = rbox(1.05, 0.13, 0.2, 0.05, metalMid,  0.62, 0.93, 1.62); browR.rotation.z =  0.1;
+
+      // mouth grille + animated equalizer bars
+      rbox(1.8, 0.56, 0.16, 0.12, glossBlack, 0, -0.6, 1.56);
+      const mouthBars = [];
+      const BAR_COUNT = 9;
+      for (let i = 0; i < BAR_COUNT; i++) {
+        const bar = new THREE.Mesh(new RoundedBoxGeometry(0.1, 0.2, 0.06, 3, 0.025), mouthMat);
+        bar.position.set(-0.7 + i * 0.175, -0.6, 1.66);
+        bar.scale.y = 0.12;
+        head.add(bar);
+        mouthBars.push(bar);
+      }
+
+      // ears with glowing rings
+      [-1, 1].forEach((sx) => {
+        const ear = new THREE.Mesh(new THREE.CylinderGeometry(0.64, 0.64, 0.5, 40), metalMid);
+        ear.rotation.z = Math.PI / 2;
+        ear.position.set(sx * 1.72, 0.1, 0);
+        head.add(ear);
+        const ring = new THREE.Mesh(new THREE.TorusGeometry(0.44, 0.055, 16, 48), earMat);
+        ring.rotation.y = Math.PI / 2;
+        ring.position.set(sx * 1.99, 0.1, 0);
+        head.add(ring);
+        const disc = new THREE.Mesh(new THREE.CylinderGeometry(0.3, 0.3, 0.06, 32), glossBlack);
+        disc.rotation.z = Math.PI / 2;
+        disc.position.set(sx * 1.99, 0.1, 0);
+        head.add(disc);
+      });
+
+      // antenna
+      const antBase = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.28, 0.3, 24), metalMid);
+      antBase.position.set(0.5, 1.78, 0); head.add(antBase);
+      const antStalk = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, 0.75, 12), metalMid);
+      antStalk.position.set(0.5, 2.25, 0); head.add(antStalk);
+      const antBulb = new THREE.Mesh(new THREE.SphereGeometry(0.13, 24, 24), antMat);
+      antBulb.position.set(0.5, 2.68, 0); head.add(antBulb);
+
+      // neck + shoulders + chest reactor
+      const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.58, 0.7, 0.8, 32), metalDark);
+      neck.position.set(0, -1.95, 0); robot.add(neck);
+      [-1.75, -1.97, -2.19].forEach((y) => {
+        const r = new THREE.Mesh(new THREE.TorusGeometry(0.66, 0.045, 12, 48), metalMid);
+        r.rotation.x = Math.PI / 2; r.position.set(0, y, 0); robot.add(r);
+      });
+      rbox(4.7, 1.0, 2.3, 0.42, metalDark, 0, -2.85, 0, robot);
+      rbox(3.2, 0.12, 0.1, 0.04, trimMat, 0, -2.52, 1.16, robot);
+      const reactor = new THREE.Mesh(new THREE.CylinderGeometry(0.26, 0.26, 0.1, 32), reactorMat);
+      reactor.rotation.x = Math.PI / 2; reactor.position.set(0, -2.92, 1.17); robot.add(reactor);
+      const reactorRing = new THREE.Mesh(new THREE.TorusGeometry(0.34, 0.04, 12, 48), metalMid);
+      reactorRing.position.set(0, -2.92, 1.17); robot.add(reactorRing);
+
+      // eye glow that lights the faceplate
+      const eyeLight = new THREE.PointLight(0xffa040, 8, 6);
+      eyeLight.position.set(0, 0.5, 3.0);
+      robot.add(eyeLight);
+
+      // holographic rings behind the head
+      const holoA = new THREE.Mesh(new THREE.TorusGeometry(3.9, 0.022, 12, 160), new THREE.MeshBasicMaterial({ color: 0xe8954a, transparent: true, opacity: 0.55 }));
+      holoA.position.set(0, 0.3, -2.0); scene.add(holoA);
+      const holoB = new THREE.Mesh(new THREE.TorusGeometry(4.5, 0.03, 12, 160, Math.PI * 1.25), new THREE.MeshBasicMaterial({ color: 0x4ae8d8, transparent: true, opacity: 0.45 }));
+      holoB.position.set(0, 0.3, -2.2); scene.add(holoB);
+
+      const particlesGeo = new THREE.BufferGeometry();
+      const particleCount = 2000;
+      const posArray = new Float32Array(particleCount * 3);
+      for (let i = 0; i < particleCount; i++) {
+        posArray[i * 3]     = (Math.random() - 0.5) * 30;
+        posArray[i * 3 + 1] = (Math.random() - 0.5) * 24;
+        posArray[i * 3 + 2] = -16 + Math.random() * 20;   // behind / around the robot, never near the camera
+      }
+      particlesGeo.setAttribute('position', new THREE.BufferAttribute(posArray, 3));
+      const particlesMat = new THREE.PointsMaterial({
+        size: 0.05, color: 0xe8954a, transparent: true, opacity: 0.6, blending: THREE.AdditiveBlending,
+      });
+      const particlesMesh = new THREE.Points(particlesGeo, particlesMat);
+      scene.add(particlesMesh);
+
+      const composer = new EffectComposer(renderer);
+      composer.addPass(new RenderPass(scene, camera));
+      const bloomPass = new UnrealBloomPass(new THREE.Vector2(window.innerWidth, window.innerHeight), 1.5, 0.4, 0.85);
+      bloomPass.threshold = 0.6;
+      bloomPass.strength = 0.9;
+      bloomPass.radius = 0.5;
+      composer.addPass(bloomPass);
+
+      window.addEventListener('resize', () => {
+        camera.aspect = window.innerWidth / window.innerHeight;
+        camera.updateProjectionMatrix();
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        composer.setSize(window.innerWidth, window.innerHeight);
+      });
+
+      // ======================= ANIMATION =======================
+      const clock = new THREE.Clock();
+      const pointer = { x: 0, y: 0 };
+      window.addEventListener('pointermove', (e) => {
+        pointer.x = (e.clientX / window.innerWidth) * 2 - 1;
+        pointer.y = (e.clientY / window.innerHeight) * 2 - 1;
+      });
+      const targetColor = new THREE.Color();
+      const coreColor = new THREE.Color();
+      const white = new THREE.Color(0xffffff);
+      let blinkAt = 2.5, blinkUntil = 0, eyeScaleY = 1, gazeX = 0, lastT = performance.now();
+
+      function animate() {
+        requestAnimationFrame(animate);
+        const t = clock.getElapsedTime();
+        const nowMs = performance.now();
+        const dt = Math.min((nowMs - lastT) / 1000, 0.25);
+        lastT = nowMs;
+        const kC = 1 - Math.exp(-dt * 9);    // colour / intensity smoothing
+        const kM = 1 - Math.exp(-dt * 22);   // mouth + eyes (snappier)
+        let micVol = 0;
+        if (micAnalyser) { micVol = vadTick(); updateVisualizerBars(); }
+
+        // ---- per-state targets ----
+        let eyeHex = 0xffa040, eyeInt = 2.2, bloomStrength = 0.9;
+        let ringSpeed = 1, antSpeed = 3, nod = 0, avg = 0;
+
+        if (state === 'listening') {
+          eyeHex = 0x4ae8d8; eyeInt = 2.6 + Math.min(micVol * 8, 2.5); bloomStrength = 1.1; ringSpeed = 1.6;
+        } else if (state === 'thinking') {
+          eyeHex = 0xffc27a; eyeInt = 3.0 + Math.sin(t * 9) * 0.6; bloomStrength = 1.15; ringSpeed = 3; antSpeed = 12;
+        } else if (state === 'speaking' && ttsAnalyser) {
+          ttsAnalyser.getByteFrequencyData(ttsFreqArray);
+          for (let i = 0; i < ttsFreqArray.length; i++) avg += ttsFreqArray[i];
+          avg = avg / ttsFreqArray.length / 255;
+          eyeHex = 0xffb86c; eyeInt = 2.8 + avg * 3; bloomStrength = 1.0 + avg * 0.5; ringSpeed = 1.4; nod = avg;
+        } else if (state === 'awaiting') {
+          eyeHex = 0xe8483a; eyeInt = 2.6 + Math.sin(t * 6) * 1.0; bloomStrength = 1.15; antSpeed = 8;
+        }
+
+        // ---- colours (smoothly blended) ----
+        targetColor.setHex(eyeHex);
+        coreColor.copy(targetColor).lerp(white, 0.6);
+        eyeMat.color.lerp(targetColor, kC);        eyeMat.emissive.lerp(targetColor, kC);
+        eyeCoreMat.color.lerp(coreColor, kC);      eyeCoreMat.emissive.lerp(coreColor, kC);
+        mouthMat.color.lerp(targetColor, kC);      mouthMat.emissive.lerp(targetColor, kC);
+        earMat.color.lerp(targetColor, kC);        earMat.emissive.lerp(targetColor, kC);
+        antMat.color.lerp(targetColor, kC);        antMat.emissive.lerp(targetColor, kC);
+        eyeLight.color.lerp(targetColor, kC);
+        eyeMat.emissiveIntensity += (eyeInt - eyeMat.emissiveIntensity) * kC;
+        eyeCoreMat.emissiveIntensity = eyeMat.emissiveIntensity * 0.75;
+        eyeLight.intensity += (eyeInt * 3 - eyeLight.intensity) * kC;
+        earMat.emissiveIntensity = 1.5 + Math.sin(t * 2) * 0.4 + avg * 2;
+        antMat.emissiveIntensity = 1.6 + Math.sin(t * antSpeed) * 1.1;
+        reactorMat.emissiveIntensity = 2.0 + Math.sin(t * 2.4) * 0.5 + avg * 1.5;
+
+        // ---- blinking + eye size ----
+        if (t > blinkAt) { blinkUntil = t + 0.14; blinkAt = t + 2.5 + Math.random() * 3.5; }
+        const blinking = t < blinkUntil;
+        const open = state === 'listening' ? 1.12 + Math.min(micVol * 3, 0.45) : 1;
+        const eyeTarget = blinking ? 0.06 : open;
+        eyeScaleY += (eyeTarget - eyeScaleY) * (blinking ? Math.min(1, kM * 2) : kM);
+        eyeL.scale.y = eyeR.scale.y = eyeScaleY;
+
+        // ---- gaze: scans while thinking, otherwise follows the pointer ----
+        const gazeTarget = state === 'thinking' ? Math.sin(t * 2.2) * 0.2 : pointer.x * 0.1;
+        gazeX += (gazeTarget - gazeX) * kM;
+        eyeL.position.x = -0.62 + gazeX;
+        eyeR.position.x =  0.62 + gazeX;
+
+        // ---- mouth equalizer ----
+        for (let i = 0; i < mouthBars.length; i++) {
+          let target = 0.12;
+          if (state === 'speaking' && ttsAnalyser) {
+            target = 0.12 + (ttsFreqArray[i * 3] / 255) * 2.3;
+          } else if (state === 'listening') {
+            target = 0.12 + Math.min(micVol * 9, 1.7) * (0.55 + 0.45 * Math.sin(t * 11 + i * 1.3));
+          } else if (state === 'thinking') {
+            target = 0.12 + (Math.sin(t * 8 - i * 0.8) * 0.5 + 0.5) * 0.7;
+          } else if (state === 'awaiting') {
+            target = 0.18 + (Math.sin(t * 5) * 0.5 + 0.5) * 0.25;
+          } else {
+            target = 0.12 + (Math.sin(t * 1.5 + i * 0.6) * 0.5 + 0.5) * 0.06;
+          }
+          mouthBars[i].scale.y += (target - mouthBars[i].scale.y) * kM;
+        }
+        mouthMat.emissiveIntensity = state === 'speaking' ? 2.0 + avg * 2.5 : 1.2;
+
+        // ---- head + body motion ----
+        head.rotation.y += ((pointer.x * 0.3 + Math.sin(t * 0.4) * 0.05) - head.rotation.y) * 0.06;
+        head.rotation.x += ((pointer.y * 0.16 + Math.sin(t * 0.7) * 0.02 + Math.sin(t * 7) * nod * 0.04) - head.rotation.x) * 0.08;
+        head.rotation.z = Math.sin(t * 0.5) * 0.012 + (state === 'listening' ? 0.05 : 0);
+        robot.position.y = 0.95 + Math.sin(t * 1.2) * 0.07;
+
+        holoA.rotation.z = t * 0.15 * ringSpeed;
+        holoB.rotation.z = -t * 0.22 * ringSpeed;
+        particlesMesh.rotation.y = t * 0.02;
+        particlesMesh.rotation.x = t * 0.01;
+
+        light1.intensity = 40 + Math.sin(t * 2) * 8;
+        bloomPass.strength += (bloomStrength - bloomPass.strength) * 0.08;
+        controls.update();
+        composer.render();
+      }
+      animate();
+    }
+
+    initScene().catch((err) => {
+      showFatalNote('3D visuals failed to load — voice chat still works. Details: ' + (err.message || err));
+    });
+
+    // ============================================================
+    // KEYBOARD
+    // ============================================================
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') {
+        if (pendingAction) { resolveAction(false); return; }
+        if (sidePanel.classList.contains('open')) closePanel();
+        else if (visionStream) stopVision();
+        else if (state === 'listening') stopRecordingAndSend();
+        else if (state === 'speaking') {
+          clearAudioQueue();
+          setState('idle', STANDBY_TEXT);
+        }
+      }
+    });
+
+    // ============================================================
+    // BOOT
+    // ============================================================
+    setTimeout(() => {
+      updateTime();
+      pollSystemStats();
+      updateUptime();
+      updateGPUTier();
+    }, 500);
+
+    console.log('J.A.R.V.I.S — System Monitor initialized (with Vision)');
+  </script>
+</body>
+</html>

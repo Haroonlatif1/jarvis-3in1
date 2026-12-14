@@ -1,0 +1,10 @@
+fastapi==0.115.0
+uvicorn[standard]==0.30.6
+python-multipart==0.0.9
+requests==2.32.3
+faster-whisper==1.0.3
+piper-tts==1.2.0
+supabase==2.7.4
+python-dotenv==1.0.1
+cloudeflare
+
